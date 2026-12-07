@@ -24,6 +24,34 @@ service cloud.firestore {
         request.resource.data.schemaVersion is int &&
         request.resource.data.state != null;
     }
+
+    // 3. Public Estate Snapshots (Leaderboards & Read-Only Neighbor Visits)
+    // Authenticated users can read any public estate; only the owner can write theirs.
+    match /public_estates/{userId} {
+      allow read: if request.auth != null;
+
+      allow write: if request.auth != null &&
+        request.auth.uid == userId &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.displayName is string &&
+        request.resource.data.level is int;
+    }
+
+    // 4. Async Caravan Gift Codes
+    // Authenticated users can create gift codes, read them, and claim unclaimed codes.
+    match /caravan_gifts/{giftCode} {
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null &&
+        request.resource.data.senderId == request.auth.uid &&
+        request.resource.data.code == giftCode &&
+        request.resource.data.claimed == false;
+
+      allow update: if request.auth != null &&
+        resource.data.claimed == false &&
+        request.resource.data.claimed == true &&
+        request.resource.data.claimedBy == request.auth.uid;
+    }
   }
 }
 

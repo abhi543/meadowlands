@@ -840,9 +840,14 @@ export interface GameState {
   plots: PlotState[];
   unlockedPlots: number;
 
-  // Rush Hour Frenzy Event System (Level 21+)
+  // Rush Hour Frenzy Event System (Golden Hour Lv 5+, Full Rush Hour Lv 21+)
   rushHourCharge: number; // 0 to 100 points
-  rushHourActiveSeconds: number; // remaining duration (e.g. 30s when triggered)
+  rushHourActiveSeconds: number; // remaining duration (12s Golden Hour / 30s Rush Hour)
+  harvestCombo: {
+    count: number;
+    lastHarvestAt: number | null;
+    multiplier: number;
+  };
 
   // Animals & Livestock Reserve
   animals: AnimalInstance[];
@@ -1037,6 +1042,8 @@ export interface GameState {
 
   // Rush Hour Actions
   triggerRushHour: () => boolean;
+  coolantFlushPlot: (plotId: number) => boolean;
+  coolantFlush: (plotId: number) => boolean;
 
   // --- Actions ---
   plantCrop: (plotId: number, cropId: CropId) => void;
@@ -1762,14 +1769,102 @@ function generateChefOrder(playerLevel = 1) {
   return { ...template };
 }
 
-function levelUpCheck(xp: number, level: number): { xp: number; level: number } {
+const HARVEST_COMBO_WINDOW_MS = 4000;
+const HARVEST_COMBO_MAX = 10;
+
+function computeNextHarvestCombo(
+  prev: { count: number; lastHarvestAt: number | null; multiplier: number } | undefined,
+  harvestsAdded: number,
+  now: number
+): { count: number; lastHarvestAt: number; multiplier: number; hitMilestone: boolean } {
+  const prevCount = prev?.lastHarvestAt && (now - prev.lastHarvestAt <= HARVEST_COMBO_WINDOW_MS)
+    ? prev.count
+    : 0;
+  const count = Math.min(HARVEST_COMBO_MAX, prevCount + harvestsAdded);
+  const multiplier = Number((1.0 + count * 0.025).toFixed(3)); // up to 1.25x (+25% XP & Rush charge) at 10x
+  const hitMilestone = (prevCount < 5 && count >= 5) || (prevCount < 10 && count >= 10);
+  return { count, lastHarvestAt: now, multiplier, hitMilestone };
+}
+
+function grantTradeStreakMilestone(
+  newStreak: number,
+  prevStreak: number,
+  barn: Record<string, number>
+): { bonusGems: number; notes: string[] } {
+  let bonusGems = 0;
+  const notes: string[] = [];
+
+  if (prevStreak < 5 && newStreak >= 5) {
+    bonusGems += 2;
+    barn.seed_strawberry = (barn.seed_strawberry || 0) + 1;
+    notes.push('🔥 5-Order Streak: +2💎 & +1 Strawberry Seed');
+  }
+  if (prevStreak < 8 && newStreak >= 8) {
+    bonusGems += 4;
+    barn.seed_dragon_fruit = (barn.seed_dragon_fruit || 0) + 1;
+    notes.push('⚡ 8-Order Streak: +4💎 & +1 Dragon Fruit Seed');
+  }
+  if (prevStreak < 10 && newStreak >= 10) {
+    bonusGems += 6;
+    barn.seed_bioluminescent_shroom = (barn.seed_bioluminescent_shroom || 0) + 1;
+    notes.push('👑 10-Order Streak: +6💎 & +1 Bioluminescent Shroom Seed');
+  }
+  if (newStreak >= 15 && Math.floor(newStreak / 5) > Math.floor(Math.max(10, prevStreak) / 5)) {
+    bonusGems += 5;
+    barn.seed_dragon_fruit = (barn.seed_dragon_fruit || 0) + 1;
+    notes.push(`🌟 ${newStreak}-Order Streak: +5💎 & +1 Dragon Fruit Seed`);
+  }
+
+  return { bonusGems, notes };
+}
+
+function levelUpCheck(
+  xp: number,
+  level: number
+): { xp: number; level: number; leveledUp: boolean; levelsGained: number; bonusCoins: number; bonusGems: number } {
   let newXp = xp;
   let newLevel = level;
+  let bonusCoins = 0;
+  let bonusGems = 0;
   while (newLevel < MAX_LEVEL && newXp >= xpForLevel(newLevel)) {
     newXp -= xpForLevel(newLevel);
     newLevel++;
+    bonusCoins += newLevel * 50;
+    bonusGems += newLevel % 5 === 0 ? 5 : 2;
   }
-  return { xp: newXp, level: newLevel };
+  const levelsGained = newLevel - level;
+  return {
+    xp: newXp,
+    level: newLevel,
+    leveledUp: levelsGained > 0,
+    levelsGained,
+    bonusCoins,
+    bonusGems,
+  };
+}
+
+function processLevelUp(
+  state: Pick<GameState, 'level' | 'addNotification'>,
+  totalXp: number
+): { xp: number; level: number; leveledUp: boolean; levelsGained: number; bonusCoins: number; bonusGems: number } {
+  const res = levelUpCheck(totalXp, state.level);
+  if (res.leveledUp) {
+    playVictoryChime();
+    const milestoneNotes: string[] = [];
+    if (state.level < 5 && res.level >= 5) {
+      milestoneNotes.push('🌅 Unlocked Golden Hour (2x Speed Frenzy)!');
+    }
+    if (state.level < 21 && res.level >= 21) {
+      milestoneNotes.push('🚀 Unlocked Estate Rush Hour (4x Speed Frenzy)!');
+    }
+    const unlockSuffix = milestoneNotes.length > 0 ? ` ${milestoneNotes.join(' ')}` : '';
+    state.addNotification(
+      `🎉 LEVEL UP! Reached Level ${res.level}! Milestone Bonus: +${res.bonusCoins.toLocaleString()}🪙 & +${res.bonusGems}💎!${unlockSuffix}`,
+      '🏆',
+      'discovery'
+    );
+  }
+  return res;
 }
 
 export const useGameStore = create<GameState>()(
@@ -1800,6 +1895,7 @@ export const useGameStore = create<GameState>()(
 
       rushHourCharge: 40,
       rushHourActiveSeconds: 0,
+      harvestCombo: { count: 0, lastHarvestAt: null, multiplier: 1.0 },
 
       animals: initialAnimals,
       animalCapacity: { chicken: 50, cow: 50, sheep: 50, pig: 50 },
@@ -2073,13 +2169,14 @@ export const useGameStore = create<GameState>()(
           lowNStressTimerSec: 0,
           harvestGrade: 'A',
         };
+        playTillSoilSound();
         set({ plots: newPlots });
       },
 
       triggerRushHour: () => {
         const state = get();
-        if (state.level < 21) {
-          state.addNotification('🔒 Level 21 Required: Estate Rush Hour Frenzy unlocks at Farm Level 21!', '🔒', 'warning');
+        if (state.level < 5) {
+          state.addNotification('🔒 Level 5 Required: Golden Hour unlocks at Farm Level 5 (upgrades to 4x Rush Hour at Lv 21)!', '🔒', 'event');
           return false;
         }
 
@@ -2093,12 +2190,20 @@ export const useGameStore = create<GameState>()(
           return false;
         }
 
-        playRushHourActivationSound();
-        state.addNotification('🚀 ESTATE RUSH HOUR ACTIVATED! 4x Growth Speed & Rapid Worker Frenzy for 30 Seconds!', '⚡🚀', 'discovery');
+        const isFullRush = state.level >= 21;
+        const durationSec = isFullRush ? 30 : 12;
+
+        if (isFullRush) {
+          playRushHourActivationSound();
+          state.addNotification('🚀 ESTATE RUSH HOUR ACTIVATED! 4x Growth Speed & Rapid Worker Frenzy for 30 Seconds!', '⚡🚀', 'discovery');
+        } else {
+          playGoldRushFanfare();
+          state.addNotification('🌅 GOLDEN HOUR ACTIVATED! 2x Growth Speed for 12 Seconds! (Upgrades to 4x Rush Hour at Lv 21)', '🌅⚡', 'discovery');
+        }
 
         set({
           rushHourCharge: 0,
-          rushHourActiveSeconds: 30,
+          rushHourActiveSeconds: durationSec,
           isDirty: true,
         });
         return true;
@@ -2142,9 +2247,11 @@ export const useGameStore = create<GameState>()(
           isWindbreakProtected: hasWindbreak,
         });
 
-        const bonusPrismatic = (pheno.bonusPrismaticChance || 0) + (state.hydrology?.isRainbowActive ? 0.10 : 0) - (plot.isMonoculture ? 0.25 : 0);
+        const plotMoisture = plot.moistureLevel ?? 60.0;
+        const inSweetSpot = plotMoisture >= 55 && plotMoisture <= 75;
+        const bonusPrismatic = (pheno.bonusPrismaticChance || 0) + (state.hydrology?.isRainbowActive ? 0.10 : 0) + (inSweetSpot ? 0.08 : 0) - (plot.isMonoculture ? 0.25 : 0);
         const hasSiltFertilizer = Boolean(plot.alluvialSiltCyclesRemaining && plot.alluvialSiltCyclesRemaining > 0);
-        const qualityRoll = rollCropQuality(Boolean(plot.hasRootRot), plot.moistureLevel ?? 60.0, Math.max(0, bonusPrismatic + (hasSiltFertilizer ? 0.15 : 0)));
+        const qualityRoll = rollCropQuality(Boolean(plot.hasRootRot), plotMoisture, Math.max(0, bonusPrismatic + (hasSiltFertilizer ? 0.15 : 0)));
         const baseTotalYield = cropDef.yieldCount + bonusYield + soilTier.bonusYield + pheno.extraQuantity;
 
         // --- Progression with Drag: Dynamic Yield Tiering (Grades A, B, C) ---
@@ -2213,9 +2320,6 @@ export const useGameStore = create<GameState>()(
           o2: gasMods.newO2,
           nitrogen: gasMods.newNitrogen,
         };
-        if (gasMods.notificationMsg) {
-          state.addNotification(gasMods.notificationMsg, '💨', 'discovery');
-        }
 
         // Deposit into dedicated quality-tier slot in Silo if silver/gold/prismatic
         const harvestItemKey = qualityRoll.quality !== 'standard' ? `${plot.crop}_${qualityRoll.quality}` : plot.crop;
@@ -2268,38 +2372,10 @@ export const useGameStore = create<GameState>()(
           harvestGrade: 'A',
         };
 
-        if (harvestGrade === 'A') {
-          state.addNotification(`🌟 Grade A (Pristine) Harvest! +${totalYield} ${cropDef.name} (3x Items), 100% Value (+${earnedGradeCoins}🪙), and +1 Seed Return!`, '🌟', 'discovery');
-        } else if (harvestGrade === 'B') {
-          state.addNotification(`📦 Grade B (Standard) Harvest: +${totalYield} ${cropDef.name} (2x Items), 60% Value (+${earnedGradeCoins}🪙).`, '📦', 'info');
-        } else {
-          state.addNotification(`⚠️ Grade C (Stunted) Harvest: +${totalYield} ${cropDef.name} (1x Item), 20% Value (+${earnedGradeCoins}🪙, No Seeds).`, '⚠️', 'event');
-        }
-
-        if (qualityRoll.quality !== 'standard') {
-          const qName = qualityRoll.quality.charAt(0).toUpperCase() + qualityRoll.quality.slice(1);
-          state.addNotification(`${qualityRoll.badgeEmoji} ${qualityRoll.badgeText} Harvest! +${totalYield} ${qName} ${cropDef.name} deposited into Silo!`, qualityRoll.badgeEmoji, 'event');
-        } else if (plot.hasRootRot) {
-          state.addNotification(`🪱 Root Rot Penalty: ${cropDef.name} yield halved (+${totalYield})!`, '🪱', 'info');
-        } else if (pheno.yieldMultiplier < 1.0) {
-          state.addNotification(`🌨️ Hazard Lodging: Severe weather reduced harvest yield by ${Math.round((1 - pheno.yieldMultiplier) * 100)}%!`, '🧊', 'event');
-        } else if (pheno.extraQuantity > 0) {
-          state.addNotification(`🎃 Vine Swell: Muggy air produced +${pheno.extraQuantity} extra fruit!`, '🎃', 'info');
-        } else if (isDoubleProc) {
-          state.addNotification(`🌋 Volcanic Double Yield proc! +${totalYield} ${cropDef.name}!`, '✨', 'info');
-        }
-
-        if (chaffYield > 0) {
-          state.addNotification(`🌾 Threshing: Recovered +${chaffYield}x Chaff & Husks byproduct from ${cropDef.name}!`, '🌾', 'discovery');
-        }
-
-        if (pheno.priceMultiplier > 1.0) {
-          state.addNotification(`❄️ Cold-Sweetened Starch Conversion: +${Math.round((pheno.priceMultiplier - 1.0) * 100)}% market value bonus!`, '❄️', 'info');
-        }
-
         let updatedOverclocks = state.entityOverclocks;
+        let rolledBurnout = false;
         if (plotOverclock?.isOverclocked) {
-          const rollBurnout = Math.random() < plotOverclock.burnoutChance;
+          rolledBurnout = Math.random() < plotOverclock.burnoutChance;
           const now = Date.now();
           updatedOverclocks = {
             ...state.entityOverclocks,
@@ -2309,21 +2385,20 @@ export const useGameStore = create<GameState>()(
               activeTier: null,
               speedMultiplier: 1.0,
               bonusYield: 0,
-              isExhausted: rollBurnout,
-              exhaustedUntil: rollBurnout ? now + 180000 : null,
+              isExhausted: rolledBurnout,
+              exhaustedUntil: rolledBurnout ? now + 180000 : null,
             },
           };
-          if (rollBurnout) {
+          if (rolledBurnout) {
             playDefeatSound();
-            state.addNotification(`⚠️ Soil Exhaustion: Plot #${plotId + 1} burned out & exhausted for 180s! Apply Soil Revitalizer or rest.`, '🛑', 'event');
-          } else if (bonusYield > 0) {
-            state.addNotification(`💥 Overdrive Harvest! +${bonusYield} Bonus ${cropDef.name} Yield!`, '⭐', 'info');
+            state.addNotification(`⚠️ Soil Exhaustion: Plot #${plotId + 1} burned out & exhausted for 180s! Apply Soil Revitalizer or Coolant Flush.`, '🛑', 'event');
           }
         }
 
         // Alchemical Bloom Event Integration
         let newSystemicEvent = state.systemicEvent;
         let newRelics = { ...state.relics };
+        let gotAlchemicalSpore = false;
         if (state.systemicEvent?.id === 'alchemical_bloom' && state.systemicEvent.phase === 'active') {
           const newProg = state.systemicEvent.progress + 1;
           const isDone = newProg >= state.systemicEvent.target;
@@ -2335,30 +2410,80 @@ export const useGameStore = create<GameState>()(
           };
           if (Math.random() < 0.5) {
             newRelics.glowingSpores += 1;
-            state.addNotification('✨ Harvested a Glowing Alchemical Spore!', '🍄', 'info');
+            gotAlchemicalSpore = true;
           }
         }
 
-        const xpMultiplier = (state.relics.ancientSunRelic ? 1.15 : 1.0) * (state.relics.circusCub ? 1.10 : 1.0);
-        const earnedXp = Math.round((3 + soilTier.bonusXp) * xpMultiplier);
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + earnedXp, state.level);
+        const now = Date.now();
+        const nextCombo = computeNextHarvestCombo(state.harvestCombo, 1, now);
+        if (nextCombo.hitMilestone) {
+          playVictoryChime();
+        } else {
+          playRapidTapSound(nextCombo.count);
+        }
 
-        // Rush Hour Charge Gain (Level 21+): +3% per harvest
+        // Consolidated crisp harvest summary notification
+        const summaryParts: string[] = [];
+        if (harvestGrade === 'A') {
+          summaryParts.push(`🌟 Grade A ${cropDef.name}: +${totalYield} (+${earnedGradeCoins}🪙, +1 Seed)`);
+        } else if (harvestGrade === 'B') {
+          summaryParts.push(`📦 Grade B ${cropDef.name}: +${totalYield} (+${earnedGradeCoins}🪙)`);
+        } else {
+          summaryParts.push(`⚠️ Grade C ${cropDef.name}: +${totalYield} (+${earnedGradeCoins}🪙)`);
+        }
+        if (qualityRoll.quality !== 'standard') {
+          const qName = qualityRoll.quality.charAt(0).toUpperCase() + qualityRoll.quality.slice(1);
+          summaryParts.push(`${qualityRoll.badgeEmoji} ${qName}`);
+        } else if (plot.hasRootRot) {
+          summaryParts.push('🪱 Root Rot');
+        } else if (pheno.yieldMultiplier < 1.0) {
+          summaryParts.push(`🌨️ -${Math.round((1 - pheno.yieldMultiplier) * 100)}% Weather`);
+        } else if (pheno.extraQuantity > 0) {
+          summaryParts.push(`🎃 +${pheno.extraQuantity} Vine Swell`);
+        } else if (isDoubleProc) {
+          summaryParts.push('🌋 2x Volcanic');
+        }
+        if (chaffYield > 0) summaryParts.push(`+${chaffYield} Chaff`);
+        if (pheno.priceMultiplier > 1.0) summaryParts.push(`❄️ +${Math.round((pheno.priceMultiplier - 1.0) * 100)}% Value`);
+        if (!rolledBurnout && bonusYield > 0) summaryParts.push(`💥 +${bonusYield} Overdrive`);
+        if (gotAlchemicalSpore) summaryParts.push('🍄 +1 Spore');
+        if (gasMods.notificationMsg) summaryParts.push('💨 Soil Gas shifted');
+        if (nextCombo.count >= 2) {
+          summaryParts.push(`🔥 ${nextCombo.count}x Combo (+${Math.round((nextCombo.multiplier - 1) * 100)}% XP/Rush)`);
+        }
+        state.addNotification(
+          summaryParts.join(' · '),
+          qualityRoll.quality !== 'standard' ? qualityRoll.badgeEmoji : (harvestGrade === 'A' ? '🌟' : '🌾'),
+          harvestGrade === 'A' || qualityRoll.quality !== 'standard' ? 'discovery' : 'info'
+        );
+
+        const xpMultiplier = (state.relics.ancientSunRelic ? 1.15 : 1.0) * (state.relics.circusCub ? 1.10 : 1.0) * nextCombo.multiplier;
+        const earnedXp = Math.round((3 + soilTier.bonusXp) * xpMultiplier);
+        const lvlResult = processLevelUp(state, state.xp + earnedXp);
+
+        // Rush Hour Charge Gain: +3% per harvest (boosted by Harvest Combo)
         const currentRushCharge = state.rushHourCharge || 0;
-        const newRushCharge = state.rushHourActiveSeconds > 0 ? 0 : Math.min(100, currentRushCharge + 3);
+        const rushGain = Math.max(3, Math.round(3 * nextCombo.multiplier));
+        const newRushCharge = state.rushHourActiveSeconds > 0 ? 0 : Math.min(100, currentRushCharge + rushGain);
 
         set({
           silo: newSilo,
           barn: newBarn,
-          coins: state.coins + earnedGradeCoins + seedCostRefund,
+          coins: state.coins + earnedGradeCoins + seedCostRefund + lvlResult.bonusCoins,
+          gems: state.gems + lvlResult.bonusGems,
           plots: newPlots,
           entityOverclocks: updatedOverclocks,
-          xp: newXp,
-          level: newLevel,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           systemicEvent: newSystemicEvent,
           relics: newRelics,
           isToolContaminated: newToolContaminated,
           rushHourCharge: newRushCharge,
+          harvestCombo: {
+            count: nextCombo.count,
+            lastHarvestAt: nextCombo.lastHarvestAt,
+            multiplier: nextCombo.multiplier,
+          },
         });
       },
 
@@ -2438,6 +2563,7 @@ export const useGameStore = create<GameState>()(
         if (toolInfectionCount > 0) {
           state.addNotification(`⚠️ Tool Contamination: Dirty harvesting scythe transferred pathogens to ${toolInfectionCount} new sprout(s)! Wash tools in water trough.`, '🧼', 'danger');
         }
+        playTillSoilSound();
         set({
           coins: state.coins - totalCost,
           plots: newPlots,
@@ -2527,9 +2653,11 @@ export const useGameStore = create<GameState>()(
               isWindbreakProtected: hasWindbreak,
             });
 
-            const bonusPrismatic = (pheno.bonusPrismaticChance || 0) + (state.hydrology?.isRainbowActive ? 0.10 : 0);
+            const plotMoisture = plot.moistureLevel ?? 60.0;
+            const inSweetSpot = plotMoisture >= 55 && plotMoisture <= 75;
+            const bonusPrismatic = (pheno.bonusPrismaticChance || 0) + (state.hydrology?.isRainbowActive ? 0.10 : 0) + (inSweetSpot ? 0.08 : 0);
             const hasSiltFertilizer = Boolean(plot.alluvialSiltCyclesRemaining && plot.alluvialSiltCyclesRemaining > 0);
-            const qualityRoll = rollCropQuality(Boolean(plot.hasRootRot), plot.moistureLevel ?? 60.0, bonusPrismatic + (hasSiltFertilizer ? 0.15 : 0));
+            const qualityRoll = rollCropQuality(Boolean(plot.hasRootRot), plotMoisture, bonusPrismatic + (hasSiltFertilizer ? 0.15 : 0));
             if (qualityRoll.quality !== 'standard') qualityCropsCount++;
 
             const singleYield = cropDef.yieldCount + bonus + soilTier.bonusYield + pheno.extraQuantity;
@@ -2665,20 +2793,28 @@ export const useGameStore = create<GameState>()(
         if (totalChaffRecovered > 0) {
           newSilo.chaff = (newSilo.chaff || 0) + totalChaffRecovered;
         }
-        if (gradeACount > 0 || gradeBCount > 0 || gradeCCount > 0) {
-          state.addNotification(`🌾 Harvest All: ${gradeACount}x Grade A (+${totalSeedReturnCount} seeds), ${gradeBCount}x Grade B, ${gradeCCount}x Grade C! Earned +${totalGradeCoinsEarned}🪙!`, '🌾', 'discovery');
+
+        const nextCombo = computeNextHarvestCombo(state.harvestCombo, harvestedCount, now);
+        if (nextCombo.hitMilestone) {
+          playVictoryChime();
+        } else {
+          playRapidTapSound(nextCombo.count);
         }
-        if (qualityCropsCount > 0) {
-          state.addNotification(`✨ Harvested ${qualityCropsCount} premium quality crops (Silver/Gold/Prismatic) from optimal capillary soil!`, '🌈', 'event');
+
+        const bulkSummary: string[] = [
+          `🌾 Harvest All (${harvestedCount}): ${gradeACount}A (+${totalSeedReturnCount} seeds), ${gradeBCount}B, ${gradeCCount}C · +${totalGradeCoinsEarned}🪙`,
+        ];
+        if (qualityCropsCount > 0) bulkSummary.push(`🌈 ${qualityCropsCount} Premium`);
+        if (totalChaffRecovered > 0) bulkSummary.push(`+${totalChaffRecovered} Chaff`);
+        if (!anyBurnout && totalBonusYield > 0) bulkSummary.push(`💥 +${totalBonusYield} Overdrive`);
+        if (nextCombo.count >= 2) {
+          bulkSummary.push(`🔥 ${nextCombo.count}x Combo (+${Math.round((nextCombo.multiplier - 1) * 100)}% XP/Rush)`);
         }
-        if (totalChaffRecovered > 0) {
-          state.addNotification(`🌾 Threshing & Husking: Gathered +${totalChaffRecovered}x Chaff & Husks byproduct into Silo!`, '🌾', 'discovery');
-        }
+        state.addNotification(bulkSummary.join(' · '), '🌾', 'discovery');
+
         if (anyBurnout) {
           playDefeatSound();
-          state.addNotification('⚠️ Soil Exhaustion: One or more plots burned out from overdrive! Revitalize soil or rest.', '🛑', 'event');
-        } else if (totalBonusYield > 0) {
-          state.addNotification(`💥 Overdrive Harvest! +${totalBonusYield} Bonus Harvest Yields Collected!`, '⭐', 'info');
+          state.addNotification('⚠️ Soil Exhaustion: One or more plots burned out from overdrive! Apply Soil Revitalizer or Coolant Flush.', '🛑', 'event');
         }
 
         // Alchemical Bloom Event Integration
@@ -2707,24 +2843,32 @@ export const useGameStore = create<GameState>()(
           state.addNotification('⚠️ Tool Contamination: Harvesting blighted crops infected hand tools! Wash tools in water trough before replanting.', '🧼', 'danger');
         }
 
-        const xpMultiplier = (state.relics.ancientSunRelic ? 1.15 : 1.0) * (state.relics.circusCub ? 1.10 : 1.0);
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + Math.round(3 * harvestedCount * xpMultiplier), state.level);
+        const xpMultiplier = (state.relics.ancientSunRelic ? 1.15 : 1.0) * (state.relics.circusCub ? 1.10 : 1.0) * nextCombo.multiplier;
+        const lvlResult = processLevelUp(state, state.xp + Math.round(3 * harvestedCount * xpMultiplier));
 
-        // Rush Hour Charge Gain (Level 21+): +3% per harvested plot
+        // Rush Hour Charge Gain: +3% per harvested plot (boosted by Harvest Combo)
         const currentRushCharge = state.rushHourCharge || 0;
-        const newRushCharge = state.rushHourActiveSeconds > 0 ? 0 : Math.min(100, currentRushCharge + (harvestedCount * 3));
+        const rushGain = Math.max(harvestedCount * 3, Math.round(harvestedCount * 3 * nextCombo.multiplier));
+        const newRushCharge = state.rushHourActiveSeconds > 0 ? 0 : Math.min(100, currentRushCharge + rushGain);
 
         set({
           silo: newSilo,
           barn: newBarn,
-          coins: state.coins + totalGradeCoinsEarned,
+          coins: state.coins + totalGradeCoinsEarned + lvlResult.bonusCoins,
+          gems: state.gems + lvlResult.bonusGems,
           plots: newPlots,
-          xp: newXp,
-          level: newLevel,
+          entityOverclocks: updatedOverclocks,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           systemicEvent: newSystemicEvent,
           relics: newRelics,
           isToolContaminated: anyToolContaminated || Boolean(state.isToolContaminated),
           rushHourCharge: newRushCharge,
+          harvestCombo: {
+            count: nextCombo.count,
+            lastHarvestAt: nextCombo.lastHarvestAt,
+            multiplier: nextCombo.multiplier,
+          },
         });
       },
 
@@ -3583,16 +3727,16 @@ export const useGameStore = create<GameState>()(
             exhaustedUntil: rolledBurnout ? nowTime + 180000 : a.exhaustedUntil,
           } : a
         );
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + additionalXp, state.level);
+        const lvlResult = processLevelUp(state, state.xp + additionalXp);
         set({
           barn: newBarn,
           gasRefinery: updatedRefineryOnCollect,
           animals: newAnimals,
           entityOverclocks: updatedOverclocks,
-          xp: newXp,
-          level: newLevel,
-          coins: state.coins + additionalCoins,
-          gems: state.gems + additionalGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
+          coins: state.coins + additionalCoins + lvlResult.bonusCoins,
+          gems: state.gems + additionalGems + lvlResult.bonusGems,
           codex: newCodex,
         });
       },
@@ -3813,15 +3957,15 @@ export const useGameStore = create<GameState>()(
         } else if (totalBonusYield > 0) {
           state.addNotification(`💥 Overdrive Yield! +${totalBonusYield} Bonus Livestock Products Collected!`, '⭐', 'info');
         }
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + additionalXp, state.level);
+        const lvlResult = processLevelUp(state, state.xp + additionalXp);
         set({
           barn: newBarn,
           animals: newAnimals,
           entityOverclocks: updatedOverclocks,
-          xp: newXp,
-          level: newLevel,
-          coins: state.coins + additionalCoins,
-          gems: state.gems + additionalGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
+          coins: state.coins + additionalCoins + lvlResult.bonusCoins,
+          gems: state.gems + additionalGems + lvlResult.bonusGems,
           codex: newCodex,
         });
       },
@@ -4089,7 +4233,7 @@ export const useGameStore = create<GameState>()(
         }
 
         const newQueue = queue.filter((_, i) => i !== slotIndex);
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + 8, state.level);
+        const lvlResult = processLevelUp(state, state.xp + 8);
         set({
           silo: newSilo,
           barn: newBarn,
@@ -4100,8 +4244,10 @@ export const useGameStore = create<GameState>()(
           entityOverclocks: updatedOverclocks,
           buildingOverclocks: updatedBuildingOverclocks,
           hydrology: updatedHydrology,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + lvlResult.bonusCoins,
+          gems: state.gems + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
         });
       },
 
@@ -4237,7 +4383,7 @@ export const useGameStore = create<GameState>()(
         }
 
         if (collectedCount === 0) return;
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + 8 * collectedCount, state.level);
+        const lvlResult = processLevelUp(state, state.xp + 8 * collectedCount);
         set({
           silo: newSilo,
           barn: newBarn,
@@ -4246,8 +4392,10 @@ export const useGameStore = create<GameState>()(
             [buildingId]: newQueue,
           },
           hydrology: updatedHydrology,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + lvlResult.bonusCoins,
+          gems: state.gems + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
         });
       },
 
@@ -4456,15 +4604,18 @@ export const useGameStore = create<GameState>()(
         }
 
         const xpBonus = (state.relics.ancientSunRelic ? 1.15 : 1.0) * (state.relics.circusCub ? 1.10 : 1.0);
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + Math.round((order.rewards?.xp || order.xpReward || 15) * xpBonus), state.level);
+        const lvlResult = processLevelUp(state, state.xp + Math.round((order.rewards?.xp || order.xpReward || 15) * xpBonus));
+        const newStreak = currentStreak + 1;
+        const streakMilestone = grantTradeStreakMilestone(newStreak, currentStreak, newBarn);
 
         const activeWeather = state.hydrology?.weatherState?.currentWeather || state.hydrology?.weatherCondition;
         const currentStock = { ...newSilo, ...newBarn };
-        const newOrders = state.orders.map(o => o.id === orderId ? generateDeliveryOrder(newLevel, undefined, undefined, activeWeather, currentStock) : o);
+        const newOrders = state.orders.map(o => o.id === orderId ? generateDeliveryOrder(lvlResult.level, undefined, undefined, activeWeather, currentStock) : o);
 
         playCashRegisterSound();
+        const milestoneSuffix = streakMilestone.notes.length > 0 ? ` 🎁 ${streakMilestone.notes.join(' | ')}` : '';
         state.addNotification(
-          `🚚 Delivery Complete: +${finalCoins} Coins, +${repGain} Rep & Favor! ${routeNotice}${specialItemWon ? ` Found ${specialItemWon}!` : ''}`,
+          `🚚 Delivery Complete: +${finalCoins} Coins, +${repGain} Rep & Favor! ${routeNotice}${specialItemWon ? ` Found ${specialItemWon}!` : ''}${milestoneSuffix}`,
           '📦',
           'event'
         );
@@ -4474,14 +4625,14 @@ export const useGameStore = create<GameState>()(
           barn: newBarn,
           hydrology: updatedHydrology,
           perishableBatches: updatedBatches,
-          coins: state.coins + finalCoins,
-          gems: state.gems + baseGems,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + finalCoins + lvlResult.bonusCoins,
+          gems: state.gems + baseGems + streakMilestone.bonusGems + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           clientReputation: updatedClientRep,
           globalReputation: updatedGlobalRep,
           orders: newOrders,
-          tradeStreak: currentStreak + 1,
+          tradeStreak: newStreak,
           lastTradeStreakTimestamp: now,
           isDirty: true,
         });
@@ -4635,15 +4786,16 @@ export const useGameStore = create<GameState>()(
 
         // XP & Leveling
         const xpBonus = (state.relics.ancientSunRelic ? 1.15 : 1.0) * (state.relics.circusCub ? 1.10 : 1.0);
-        const { xp: newXp, level: newLevel } = levelUpCheck(
-          state.xp + Math.round(settlement.totalXp * xpBonus),
-          state.level
-        );
+        const lvlResult = processLevelUp(state, state.xp + Math.round(settlement.totalXp * xpBonus));
+        const streakMilestone = grantTradeStreakMilestone(settlement.advancedStreak, currentStreak, newBarn);
+        if (streakMilestone.notes.length > 0) {
+          rareDropsWon.push(...streakMilestone.notes);
+        }
 
         // Replace all fulfilled orders with fresh contracts matching current climate
         const activeWeather = state.hydrology?.weatherState?.currentWeather || state.hydrology?.weatherCondition;
         const currentStock = { ...newSilo, ...newBarn };
-        const newOrders = state.orders.map(o => (orderIdSet.has(o.id) ? generateDeliveryOrder(newLevel, undefined, undefined, activeWeather, currentStock) : o));
+        const newOrders = state.orders.map(o => (orderIdSet.has(o.id) ? generateDeliveryOrder(lvlResult.level, undefined, undefined, activeWeather, currentStock) : o));
 
         playGoldRushFanfare();
         const dropText = rareDropsWon.length > 0 ? ` 🎁 Frontier Rare Drops: ${rareDropsWon.join(', ')}!` : '';
@@ -4664,10 +4816,10 @@ export const useGameStore = create<GameState>()(
           silo: newSilo,
           barn: newBarn,
           hydrology: updatedHydrology,
-          coins: state.coins + finalCoins,
-          gems: state.gems + settlement.totalGems,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + finalCoins + lvlResult.bonusCoins,
+          gems: state.gems + settlement.totalGems + streakMilestone.bonusGems + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           clientReputation: updatedClientRep,
           globalReputation: updatedGlobalRep,
           orders: newOrders,
@@ -4960,15 +5112,15 @@ export const useGameStore = create<GameState>()(
         const newContract = generateHighStakesContract(contract.factionId, state.level);
         const updatedContracts = state.highStakesContracts.map(c => c.id === contractId ? newContract : c);
 
-        const { xp: nextXp, level: nextLevel } = levelUpCheck(state.xp + totalXp, state.level);
+        const lvlResult = processLevelUp(state, state.xp + totalXp);
 
         playVictoryChime();
 
         set({
-          coins: state.coins + totalCoins,
-          xp: nextXp,
-          level: nextLevel,
-          gems: newGems,
+          coins: state.coins + totalCoins + lvlResult.bonusCoins,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
+          gems: newGems + lvlResult.bonusGems,
           barn: newBarn,
           silo: newSilo,
           factionReputation: newFactionRep,
@@ -5595,13 +5747,14 @@ export const useGameStore = create<GameState>()(
 
         // Earn XP
         const xpEarned = 10;
-        const { xp: finalXp, level: finalLevel } = levelUpCheck(state.xp + xpEarned, state.level);
+        const lvlResult = processLevelUp(state, state.xp + xpEarned);
 
         set({
           barn: newBarn,
-          gems: state.gems + addedGems,
-          xp: finalXp,
-          level: finalLevel,
+          coins: state.coins + lvlResult.bonusCoins,
+          gems: state.gems + addedGems + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           codex: newCodex,
           fishery: {
             ...state.fishery,
@@ -6590,14 +6743,14 @@ export const useGameStore = create<GameState>()(
           storage[item.itemId] = (storage[item.itemId] || 0) - item.qty;
         }
 
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + order.xpReward, state.level);
+        const lvlResult = processLevelUp(state, state.xp + order.xpReward);
         set({
           silo: newSilo,
           barn: newBarn,
-          coins: state.coins + order.coinReward,
-          gems: state.gems + order.gemReward,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + order.coinReward + lvlResult.bonusCoins,
+          gems: state.gems + order.gemReward + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           activeEvent: null,
         });
       },
@@ -9561,7 +9714,7 @@ export const useGameStore = create<GameState>()(
           },
         };
 
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + additionalXp, state.level);
+        const lvlResult = processLevelUp(state, state.xp + additionalXp);
 
         playVictoryChime();
         state.addNotification(`✨ Harvested ${collectedCount} outputs from ${species}! Deposited to barn.`, ANIMALS[species]?.productEmoji || '📦', 'discovery');
@@ -9572,10 +9725,10 @@ export const useGameStore = create<GameState>()(
           domesticTroughs: updatedTroughs,
           totalFaunaHarvests: newTotalFaunaHarvests,
           faunaHarvestStats: newFaunaHarvestStats,
-          xp: newXp,
-          level: newLevel,
-          coins: state.coins + additionalCoins,
-          gems: state.gems + additionalGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
+          coins: state.coins + additionalCoins + lvlResult.bonusCoins,
+          gems: state.gems + additionalGems + lvlResult.bonusGems,
           codex: newCodex,
           isDirty: true,
         });
@@ -10302,14 +10455,14 @@ export const useGameStore = create<GameState>()(
         }
 
         // Contract fulfilled! Award rewards
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + 50, state.level);
+        const lvlResult = processLevelUp(state, state.xp + 50);
         set({
           silo: newSilo,
           barn: newBarn,
-          coins: state.coins + contract.coinReward,
-          gems: state.gems + contract.gemReward,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + contract.coinReward + lvlResult.bonusCoins,
+          gems: state.gems + contract.gemReward + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
           activeFreightContract: null,
           freightContractRefreshAt: Date.now() + 24 * 60 * 60 * 1000, // Next contract in 24h
         });
@@ -10912,17 +11065,21 @@ export const useGameStore = create<GameState>()(
             // Multiplicative speed calculation
             const rawSpeed = baseGrowthRate * co2Modifier * aeratedModifier * waterloggedModifier * mildewModifier * otherDiseaseModifier * soilSpeedMultiplier * plotMultiplier * waterBoost * siltSpeedMultiplier * phenoSpeedMultiplier * monocultureMultiplier * anoxiaModifier * frostModifier;
 
-            // Estate Rush Hour 4x Frenzy (Level 21+)
-            const isRushHourActive = Boolean(state.rushHourActiveSeconds && state.rushHourActiveSeconds > 0 && state.level >= 21);
-            const rushHourSpeedMultiplier = isRushHourActive ? 4.0 : 1.0;
+            // Golden Hour (Lv 5-20: 2x) & Estate Rush Hour Frenzy (Lv 21+: 4x)
+            const isFullRushHour = Boolean(state.rushHourActiveSeconds && state.rushHourActiveSeconds > 0 && state.level >= 21);
+            const isGoldenHour = Boolean(state.rushHourActiveSeconds && state.rushHourActiveSeconds > 0 && state.level >= 5 && state.level < 21);
+            const isRushHourActive = isFullRushHour || isGoldenHour;
+            const rushHourSpeedMultiplier = isFullRushHour ? 4.0 : (isGoldenHour ? 2.0 : 1.0);
+            const maxSpeedClamp = isFullRushHour ? 6.0 : (isGoldenHour ? 3.0 : 1.50);
 
-            // Speed Clamp: Maximum 1.50x (or 6.0x during Rush Hour), Minimum 0.40x. Under NO circumstances does speed reach 0.0x!
-            const clampedSpeedMultiplier = Math.max(0.40, Math.min(isRushHourActive ? 6.0 : 1.50, rawSpeed * rushHourSpeedMultiplier));
+            // Speed Clamp: Maximum 1.50x (3.0x Golden Hour / 6.0x Rush Hour), Minimum 0.40x. Under NO circumstances does speed reach 0.0x!
+            const clampedSpeedMultiplier = Math.max(0.40, Math.min(maxSpeedClamp, rawSpeed * rushHourSpeedMultiplier));
 
             // --- Dynamic Yield Tiering (Grades A, B, C) ---
             // Hidden "Stress Accumulator" from 0 to 100 points:
             // - Every 5 seconds spent Waterlogged adds +5 Stress points.
             // - Every 5 seconds spent with N < 35% adds +5 Stress points.
+            // - Moisture Sweet Spot (55-75%) actively drains Stress (-2.5/sec).
             let stress = Math.min(100, Math.max(0, p.stressAccumulator ?? 0));
             let waterloggedTimer = p.waterloggedStressTimerSec ?? 0;
             let lowNTimer = p.lowNStressTimerSec ?? 0;
@@ -10946,6 +11103,10 @@ export const useGameStore = create<GameState>()(
               }
             } else {
               lowNTimer = 0;
+            }
+
+            if (!isWaterlogged && !isLowN && currentMoisture >= 55 && currentMoisture <= 75 && stress > 0) {
+              stress = Math.max(0, Number((stress - 2.5 * deltaSeconds).toFixed(2)));
             }
 
             const isNativeWeather = Boolean(pheno.badgeText && pheno.badgeText.includes('Grade A Locked'));
@@ -10982,9 +11143,12 @@ export const useGameStore = create<GameState>()(
             let badgeEmoji = '🌱';
             let badgeText = '';
 
-            if (isRushHourActive) {
+            if (isFullRushHour) {
               badgeEmoji = '🚀⚡';
               badgeText = `RUSH HOUR FRENZY (${clampedSpeedMultiplier.toFixed(1)}x Speed!)`;
+            } else if (isGoldenHour) {
+              badgeEmoji = '🌅⚡';
+              badgeText = `GOLDEN HOUR (${clampedSpeedMultiplier.toFixed(1)}x Speed!)`;
             } else if (currentDisease?.stage === 'warning') {
               badgeEmoji = '⚠️';
               badgeText = `⚠️ High Disease Risk: ${currentDisease.name} (${Math.round(currentDisease.warningTimerSec)}s to infection)`;
@@ -13194,7 +13358,11 @@ export const useGameStore = create<GameState>()(
         }
 
         // Level up check
-        const { xp: finalXp, level: finalLevel } = levelUpCheck(newXp, state.level);
+        const lvlResult = processLevelUp(state, newXp);
+        const finalXp = lvlResult.xp;
+        const finalLevel = lvlResult.level;
+        newCoins += lvlResult.bonusCoins;
+        newGems += lvlResult.bonusGems;
 
         set({
           plots: newPlots,
@@ -14072,11 +14240,16 @@ export const useGameStore = create<GameState>()(
         const state = get();
         if (!state.activeSuddenEvent || state.activeSuddenEvent.resolved) return;
         const reward = state.activeSuddenEvent.rewardOnSuccess;
-        const { xp: newXp, level: newLevel } = levelUpCheck(state.xp + reward.xp, state.level);
+        const lvlResult = processLevelUp(state, state.xp + reward.xp);
+        const now = Date.now();
+        const rushGain = 15;
+        const newRushCharge = state.rushHourActiveSeconds > 0 ? 0 : Math.min(100, (state.rushHourCharge || 0) + rushGain);
+        const streakValid = Boolean(state.lastTradeStreakTimestamp && (now - state.lastTradeStreakTimestamp <= 900000));
+        const newStreak = (streakValid ? (state.tradeStreak || 0) : 0) + 1;
 
         playVictoryChime();
         state.addNotification(
-          `🎉 EVENT CLEARED! Claimed +${reward.coins.toLocaleString()} Coins, +${reward.gems} Gems, +${reward.xp} XP!`,
+          `🎉 EVENT CLEARED! +${reward.coins.toLocaleString()} Coins, +${reward.gems} Gems, +${reward.xp} XP, +15% Rush Charge & +1 Trade Streak (${newStreak}x)!`,
           '🏆',
           'event'
         );
@@ -14085,9 +14258,9 @@ export const useGameStore = create<GameState>()(
         let newRelics = { ...state.relics };
         const eId = state.activeSuddenEvent.eventId;
         if (eId === 'barn_fire') {
-          newRelics.mineralAshUntil = Date.now() + 60 * 60 * 1000;
+          newRelics.mineralAshUntil = now + 60 * 60 * 1000;
         } else if (eId === 'royal_fleet') {
-          newRelics.royalCrownCrestUntil = Date.now() + 24 * 60 * 60 * 1000;
+          newRelics.royalCrownCrestUntil = now + 24 * 60 * 60 * 1000;
         } else if (eId === 'midnight_smuggler') {
           newRelics.smugglersCompass = true;
         } else if (eId === 'county_fair') {
@@ -14103,15 +14276,18 @@ export const useGameStore = create<GameState>()(
         }
 
         set({
-          coins: state.coins + reward.coins,
-          gems: state.gems + reward.gems,
-          xp: newXp,
-          level: newLevel,
+          coins: state.coins + reward.coins + lvlResult.bonusCoins,
+          gems: state.gems + reward.gems + lvlResult.bonusGems,
+          xp: lvlResult.xp,
+          level: lvlResult.level,
+          rushHourCharge: newRushCharge,
+          tradeStreak: newStreak,
+          lastTradeStreakTimestamp: now,
           relics: newRelics,
           activeSuddenEvent: null,
           isSuddenEventModalOpen: false,
           suddenEventFlash: null,
-          nextSuddenEventTime: Date.now() + getNextSuddenEventDelay(),
+          nextSuddenEventTime: now + getNextSuddenEventDelay(),
           isDirty: true,
         });
       },
@@ -15546,6 +15722,10 @@ export const useGameStore = create<GameState>()(
         if (!state.activeCrisis || state.activeCrisis.resolvedStatus !== 'pending') return;
 
         const crisis = state.activeCrisis;
+        const now = Date.now();
+        const nextRushCharge = state.rushHourActiveSeconds > 0 ? 0 : Math.min(100, (state.rushHourCharge || 0) + 15);
+        const streakValid = Boolean(state.lastTradeStreakTimestamp && (now - state.lastTradeStreakTimestamp <= 900000));
+        const nextTradeStreak = (streakValid ? (state.tradeStreak || 0) : 0) + 1;
 
         if (crisis.type === 'predator_raid') {
           if (actionType === 'alarm') {
@@ -15554,11 +15734,17 @@ export const useGameStore = create<GameState>()(
             if (currentTaps >= 4) {
               playCashRegisterSound();
               playVictoryChime();
-              state.addNotification('🦊 Alarm scared away the predators! Farm animals safe and sound!', '🎉', 'event');
+              const lvlResult = processLevelUp(state, state.xp + 45);
+              state.addNotification(`🦊 Alarm scared away the predators! +15% Rush Charge & +1 Trade Streak (${nextTradeStreak}x)!`, '🎉', 'event');
               set({
                 activeCrisis: { ...crisis, resolvedStatus: 'resolved', alarmTaps: currentTaps },
-                coins: state.coins + 30,
-                xp: state.xp + 45,
+                coins: state.coins + 30 + lvlResult.bonusCoins,
+                gems: state.gems + lvlResult.bonusGems,
+                xp: lvlResult.xp,
+                level: lvlResult.level,
+                rushHourCharge: nextRushCharge,
+                tradeStreak: nextTradeStreak,
+                lastTradeStreakTimestamp: now,
                 isCrisisModalOpen: false,
                 isDirty: true,
               });
@@ -15576,10 +15762,16 @@ export const useGameStore = create<GameState>()(
             }
             playCashRegisterSound();
             playVictoryChime();
-            state.addNotification('🐕 Guard dog deployed! Predator raid repelled instantly!', '🛡️', 'event');
+            const lvlResult = processLevelUp(state, state.xp + 60);
+            state.addNotification(`🐕 Guard dog deployed! Predator raid repelled! +15% Rush Charge & +1 Trade Streak (${nextTradeStreak}x)!`, '🛡️', 'event');
             set({
-              coins: state.coins - cost,
-              xp: state.xp + 60,
+              coins: state.coins - cost + lvlResult.bonusCoins,
+              gems: state.gems + lvlResult.bonusGems,
+              xp: lvlResult.xp,
+              level: lvlResult.level,
+              rushHourCharge: nextRushCharge,
+              tradeStreak: nextTradeStreak,
+              lastTradeStreakTimestamp: now,
               activeCrisis: { ...crisis, resolvedStatus: 'resolved' },
               isCrisisModalOpen: false,
               isDirty: true,
@@ -15600,10 +15792,16 @@ export const useGameStore = create<GameState>()(
             if (remainingTargetIds.length === 0) {
               playCashRegisterSound();
               playVictoryChime();
-              state.addNotification('🌾 All infected plots quarantined and cured!', '✨', 'event');
+              const lvlResult = processLevelUp(state, state.xp + 50);
+              state.addNotification(`🌾 All infected plots quarantined! +15% Rush Charge & +1 Trade Streak (${nextTradeStreak}x)!`, '✨', 'event');
               set({
-                coins: state.coins - cost,
-                xp: state.xp + 50,
+                coins: state.coins - cost + lvlResult.bonusCoins,
+                gems: state.gems + lvlResult.bonusGems,
+                xp: lvlResult.xp,
+                level: lvlResult.level,
+                rushHourCharge: nextRushCharge,
+                tradeStreak: nextTradeStreak,
+                lastTradeStreakTimestamp: now,
                 activeCrisis: { ...crisis, targetIds: [], resolvedStatus: 'resolved' },
                 isCrisisModalOpen: false,
                 isDirty: true,
@@ -15626,10 +15824,16 @@ export const useGameStore = create<GameState>()(
             }
             playCashRegisterSound();
             playVictoryChime();
-            state.addNotification('🛡️ Emergency Shield activated! Weather slowdown neutralized!', '⚡', 'event');
+            const lvlResult = processLevelUp(state, state.xp + 50);
+            state.addNotification(`🛡️ Emergency Shield activated! +15% Rush Charge & +1 Trade Streak (${nextTradeStreak}x)!`, '⚡', 'event');
             set({
-              coins: state.coins - cost,
-              xp: state.xp + 50,
+              coins: state.coins - cost + lvlResult.bonusCoins,
+              gems: state.gems + lvlResult.bonusGems,
+              xp: lvlResult.xp,
+              level: lvlResult.level,
+              rushHourCharge: nextRushCharge,
+              tradeStreak: nextTradeStreak,
+              lastTradeStreakTimestamp: now,
               activeCrisis: { ...crisis, shieldActive: true },
               isDirty: true,
             });
@@ -16197,6 +16401,79 @@ export const useGameStore = create<GameState>()(
 
         state.addNotification(`${feeInfo.emoji} ${feeInfo.title} complete! Ready for production.`, '✨', 'info');
         return true;
+      },
+
+      coolantFlushPlot: (plotId) => {
+        const state = get();
+        const plot = state.plots[plotId];
+        if (!plot || plotId >= state.unlockedPlots) return false;
+
+        const key = `plot_${plotId}`;
+        const current = state.entityOverclocks?.[key];
+        const isOverheated = Boolean(current?.isOverclocked && (current.burnoutChance > 0));
+        const isExhausted = Boolean(current?.isExhausted);
+
+        if (!isOverheated && !isExhausted) {
+          state.addNotification(`Plot #${plotId + 1} does not need a Coolant Flush right now.`, 'ℹ️', 'info');
+          return false;
+        }
+
+        const coinCost = 15;
+        const waterCost = 10;
+        if (state.coins < coinCost) {
+          state.addNotification(`Need ${coinCost}🪙 for Coolant Flush!`, '⚠️', 'info');
+          return false;
+        }
+
+        const availableWater = getAvailableHydrologyWater(state.hydrology);
+        if (availableWater < waterCost) {
+          state.addNotification(`Need ${waterCost}L pressurized water for Coolant Flush!`, '💧', 'info');
+          return false;
+        }
+
+        const updatedHydrology = state.hydrology
+          ? deductHydrologyWater(state.hydrology, waterCost)
+          : state.hydrology;
+
+        const updatedOverclocks = {
+          ...state.entityOverclocks,
+          [key]: {
+            ...(current || createDefaultEntityOverclock()),
+            burnoutChance: 0,
+            isExhausted: false,
+            exhaustedUntil: null,
+          },
+        };
+
+        const newPlots = [...state.plots];
+        const currentMoisture = plot.moistureLevel ?? 60;
+        const cooledMoisture = Math.min(75, Math.max(55, Math.round((currentMoisture + 65) / 2)));
+        newPlots[plotId] = {
+          ...plot,
+          stressAccumulator: Math.max(0, (plot.stressAccumulator ?? 0) - 25),
+          moistureLevel: cooledMoisture,
+          isWatered: true,
+        };
+
+        playFloodWashSound();
+        state.addNotification(
+          `❄️ Coolant Flush on Plot #${plotId + 1}! Burnout risk cleared (0%), stress -25, moisture stabilized at ${cooledMoisture}%!`,
+          '❄️',
+          'discovery'
+        );
+
+        set({
+          coins: state.coins - coinCost,
+          hydrology: updatedHydrology,
+          entityOverclocks: updatedOverclocks,
+          plots: newPlots,
+          isDirty: true,
+        });
+        return true;
+      },
+
+      coolantFlush: (plotId) => {
+        return get().coolantFlushPlot(plotId);
       },
 
       clearEntityOverclock: (entityId) => {
@@ -16981,6 +17258,7 @@ export const useGameStore = create<GameState>()(
 
         if (merged.rushHourCharge === undefined) merged.rushHourCharge = 45;
         if (merged.rushHourActiveSeconds === undefined) merged.rushHourActiveSeconds = 0;
+        if (!merged.harvestCombo) merged.harvestCombo = { count: 0, lastHarvestAt: null, multiplier: 1.0 };
 
         // Migration: farmhands with missing equippedOutfit
         if (merged.farmhands) {

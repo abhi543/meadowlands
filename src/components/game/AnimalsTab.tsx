@@ -18,6 +18,7 @@ import { WEATHER_PROFILES } from '@/game/weatherEngine';
 import { evaluateFaunaWeather, type FaunaWeatherEvaluation } from '@/game/faunaWeatherEngine';
 import { getCircadianClock } from '@/game/shiftEngine';
 import { getCoatDefinition, getTraitDefinition } from '@/game/livestockGeneticsEngine';
+import { emitWorldPopupFromEvent } from './FloatingNumbers';
 
 const SPECIES_LIST: AnimalSpecies[] = ['chicken', 'cow', 'sheep', 'pig'];
 const COSTS: Record<AnimalSpecies, number> = { chicken: 50, cow: 150, sheep: 200, pig: 300 };
@@ -754,14 +755,20 @@ export function AnimalsTab() {
                       <div className="my-0.5 min-h-0">
                         {canCollect ? (
                           <button
-                            onClick={() => collectProduct(animal.id)}
+                            onClick={(e) => {
+                              collectProduct(animal.id);
+                              emitWorldPopupFromEvent(e, `Collected! +XP`, def.productEmoji, 'coin');
+                            }}
                             className="w-full py-1 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:brightness-105 text-stone-950 font-black text-[11px] rounded-lg transition-transform active:scale-95 shadow-sm shadow-amber-300/40 cursor-pointer animate-bounce"
                           >
                             {def.productEmoji} Collect
                           </button>
                         ) : canFeed && animal.age !== 'elder' && !isExhausted ? (
                           <button
-                            onClick={() => feedAnimal(animal.id)}
+                            onClick={(e) => {
+                              feedAnimal(animal.id);
+                              emitWorldPopupFromEvent(e, 'Fed! +XP', '🫗', 'xp');
+                            }}
                             className="w-full py-1 bg-gradient-to-r from-blue-500 to-sky-500 hover:from-blue-600 hover:to-sky-600 text-white font-bold text-[11px] rounded-lg transition-transform active:scale-95 shadow-sm shadow-blue-200 dark:shadow-none cursor-pointer"
                           >
                             🫗 Feed

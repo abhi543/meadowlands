@@ -21,6 +21,7 @@ import { calculateStaffUpkeep } from '@/data/workerUpkeep';
 import { FavorShopView } from '@/components/game/FavorShopView';
 import { CaravanManifestBar } from './CaravanManifestBar';
 import { ItemSourceHelpModal } from './ItemSourceHelpModal';
+import { emitWorldPopup, emitWorldPopupFromEvent } from './FloatingNumbers';
 import {
   canAddOrderToCaravan,
 } from '@/game/caravanLogistics';
@@ -192,12 +193,33 @@ export function OrderBoard() {
     return true;
   };
 
-  const handleDispatch = (orderId: string, route: 'safe' | 'wild') => {
+  const handleDispatch = (
+    orderId: string,
+    route: 'safe' | 'wild',
+    e?: { clientX?: number; clientY?: number; currentTarget?: EventTarget | null },
+  ) => {
+    const order = orders.find(o => o.id === orderId);
+    const rect =
+      e?.currentTarget && 'getBoundingClientRect' in e.currentTarget
+        ? (e.currentTarget as HTMLElement).getBoundingClientRect()
+        : null;
+    const popupX = e?.clientX || (rect ? rect.left + rect.width / 2 : window.innerWidth / 2);
+    const popupY = e?.clientY || (rect ? rect.top + rect.height / 2 : window.innerHeight / 2);
+
     setIsDispatching(orderId);
     setTimeout(() => {
       const res = fulfillDeliveryOrder(orderId, route);
       setIsDispatching(null);
       setSelectedOrderForRoute(null);
+      if (res?.success) {
+        emitWorldPopup({
+          text: order ? `+${order.coinReward}🪙 · +${order.xpReward}XP` : 'Order Delivered!',
+          emoji: route === 'wild' ? '🌲' : '🚚',
+          x: popupX,
+          y: popupY,
+          tone: 'coin',
+        });
+      }
       if (res && res.message) {
         setDispatchResult({ id: orderId, message: res.message, hazard: Boolean(res.hazardEncountered) });
         setTimeout(() => setDispatchResult(null), 5000);
@@ -992,7 +1014,7 @@ export function OrderBoard() {
                 <div className="pt-2.5 border-t border-stone-200 dark:border-stone-800 space-y-2">
                   <div className="grid grid-cols-2 gap-2">
                     <button
-                      onClick={() => handleDispatch(order.id, 'safe')}
+                      onClick={(e) => handleDispatch(order.id, 'safe', e)}
                       disabled={!fulfilled || isDispatching === order.id}
                       className="py-2 px-2.5 text-xs font-black rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-100 dark:disabled:bg-stone-800 text-white disabled:text-stone-400 dark:disabled:text-stone-600 border border-emerald-500 disabled:border-stone-200 dark:disabled:border-stone-700 transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer disabled:cursor-not-allowed"
                       title="100% Guaranteed delivery via Safe Kingsway Highway"
@@ -1002,7 +1024,7 @@ export function OrderBoard() {
                     </button>
 
                     <button
-                      onClick={() => handleDispatch(order.id, 'wild')}
+                      onClick={(e) => handleDispatch(order.id, 'wild', e)}
                       disabled={!fulfilled || isDispatching === order.id}
                       className="py-2 px-2.5 text-xs font-black rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 disabled:from-stone-100 disabled:to-stone-200 dark:disabled:from-stone-800 dark:disabled:to-stone-800 text-white disabled:text-stone-400 dark:disabled:text-stone-600 border border-amber-500/80 disabled:border-stone-200 dark:disabled:border-stone-700 transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer disabled:cursor-not-allowed"
                       title="25% Hazard risk for +25% bonus coins & wild salvage item!"

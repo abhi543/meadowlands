@@ -23,6 +23,7 @@ import {
 } from '@/lib/soundEffects';
 import { MobilePlotInspectionDrawer } from './MobilePlotInspectionDrawer';
 import { LivingPastureMeadow } from './LivingPastureMeadow';
+import { emitWorldPopupFromEvent } from './FloatingNumbers';
 
 const CROP_LIST = Object.values(CROPS);
 
@@ -74,7 +75,9 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
     installPlotSmartSensor,
     rushHourCharge = 0,
     rushHourActiveSeconds = 0,
+    harvestCombo,
     triggerRushHour,
+    coolantFlushPlot,
   } = useGameStore();
   const [selectedCrop, setSelectedCrop] = useState<CropId>('wheat');
   const [hoveredCropId, setHoveredCropId] = useState<CropId | null>(null);
@@ -345,8 +348,16 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
       {/* Living Pasture Meadow Interactive Strip */}
       <LivingPastureMeadow onNavigateToPastures={() => onSelectTab?.('animals')} />
 
-      {/* Estate Rush Hour Frenzy Banner (Level 21+) */}
-      {level >= 21 && (
+      {/* Golden Hour (Lv 5+) & Estate Rush Hour Frenzy (Lv 21+) Banner */}
+      {level >= 5 && (() => {
+        const isFullTier = level >= 21;
+        const speedLabel = isFullTier ? '4x' : '2x';
+        const durationLabel = isFullTier ? '30s' : '12s';
+        const modeTitle = isFullTier ? 'Estate Rush Hour' : 'Golden Hour';
+        const activeTitle = isFullTier ? '🔥 RUSH HOUR FRENZY ACTIVE!' : '✨ GOLDEN HOUR ACTIVE!';
+        const isComboHot = Boolean(harvestCombo && harvestCombo.count >= 2 && harvestCombo.lastHarvestAt && (Date.now() - harvestCombo.lastHarvestAt) < 4000);
+
+        return (
         <div className={`rounded-2xl p-3 border shadow-md transition-all select-none ${
           rushHourActiveSeconds > 0
             ? 'bg-gradient-to-r from-amber-500 via-rose-500 to-yellow-500 text-stone-950 border-yellow-350 shadow-yellow-500/30 animate-pulse'
@@ -359,27 +370,32 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                   ? 'bg-stone-950/20 border-stone-950/30 text-2xl animate-bounce'
                   : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
               }`}>
-                {rushHourActiveSeconds > 0 ? '🚀' : '⚡'}
+                {rushHourActiveSeconds > 0 ? '🚀' : isFullTier ? '⚡' : '🌅'}
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h4 className="font-black text-xs sm:text-sm tracking-wide uppercase flex items-center gap-1.5">
-                    {rushHourActiveSeconds > 0 ? '🔥 RUSH HOUR FRENZY ACTIVE!' : 'Estate Rush Hour'}
+                    {rushHourActiveSeconds > 0 ? activeTitle : modeTitle}
                   </h4>
                   {rushHourActiveSeconds > 0 ? (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-stone-950 text-yellow-300 border border-yellow-400 shadow-sm animate-pulse">
-                      ⏳ {Math.ceil(rushHourActiveSeconds)}s Remaining • 4x Growth Speed!
+                      ⏳ {Math.ceil(rushHourActiveSeconds)}s Remaining • {speedLabel} Growth Speed!
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30">
                       Charge: {Math.round(rushHourCharge)}% / 100%
                     </span>
                   )}
+                  {isComboHot && harvestCombo && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-stone-950 border border-emerald-200 shadow-sm animate-bounce">
+                      🔥 {harvestCombo.count}x Combo ({harvestCombo.multiplier.toFixed(2)}x XP)
+                    </span>
+                  )}
                 </div>
                 <p className={`text-[11px] mt-0.5 leading-snug ${rushHourActiveSeconds > 0 ? 'font-bold text-stone-950/90' : 'text-stone-400'}`}>
                   {rushHourActiveSeconds > 0
-                    ? '✨ All crops are surging at 4x Speed! Harvest rapidly to clear fields before the clock runs out!'
-                    : 'Harvest crops (+3% each) to build momentum. At 100%, ignite a 30-second 4x Estate Frenzy!'}
+                    ? `✨ All crops are surging at ${speedLabel} Speed! Harvest rapidly to chain combos!`
+                    : `Harvest crops (+3% each) to build momentum. At 100%, ignite a ${durationLabel} ${speedLabel} ${modeTitle}!`}
                 </p>
               </div>
             </div>
@@ -387,7 +403,7 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
             <div className="shrink-0 flex items-center gap-2">
               {rushHourActiveSeconds > 0 ? (
                 <div className="px-4 py-2 rounded-xl bg-stone-950/90 text-yellow-300 font-mono font-black text-xs flex items-center gap-1.5 border border-yellow-400/80 shadow-md">
-                  <span>⚡ 4.0x SPEED</span>
+                  <span>⚡ {speedLabel} SPEED</span>
                 </div>
               ) : (
                 <button
@@ -401,7 +417,7 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                   }`}
                 >
                   <span>🚀</span>
-                  <span>{rushHourCharge >= 100 ? 'IGNITE RUSH HOUR!' : `Charge (${Math.round(rushHourCharge)}%)`}</span>
+                  <span>{rushHourCharge >= 100 ? `IGNITE ${isFullTier ? 'RUSH HOUR' : 'GOLDEN HOUR'}!` : `Charge (${Math.round(rushHourCharge)}%)`}</span>
                 </button>
               )}
             </div>
@@ -421,7 +437,8 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Farm Livestock & Animals Overview Widget */}
       <div className="bg-gradient-to-r from-amber-50/90 via-stone-50 to-orange-50/80 dark:from-stone-900/90 dark:via-stone-850 dark:to-stone-900/90 rounded-2xl p-3 border border-amber-200/90 dark:border-amber-900/50 shadow-xs flex flex-wrap items-center justify-between gap-3">
@@ -661,7 +678,12 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         {/* Harvest All */}
         <button
-          onClick={() => harvestAllPlots()}
+          onClick={(e) => {
+            harvestAllPlots();
+            if (readyOrWitheredCount > 0) {
+              emitWorldPopupFromEvent(e, `+${readyOrWitheredCount} Harvests · +XP`, '🌾', 'combo');
+            }
+          }}
           disabled={readyOrWitheredCount === 0}
           className={`px-3 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-all border-2 flex items-center justify-center gap-1.5 ${
             readyOrWitheredCount > 0
@@ -807,6 +829,8 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
 
           const plotOverclock = entityOverclocks?.[`plot_${plot.id}`];
           const isPlotExhausted = Boolean(plotOverclock?.isExhausted && plotOverclock.exhaustedUntil && Date.now() < plotOverclock.exhaustedUntil);
+          const isPlotOverheated = Boolean(plotOverclock?.isOverclocked && plotOverclock.burnoutChance > 0 && !isPlotExhausted);
+          const isInSweetSpot = moisturePct >= 55 && moisturePct <= 75;
           const exhaustionRemainingSec = isPlotExhausted && plotOverclock?.exhaustedUntil
             ? Math.max(0, Math.ceil((plotOverclock.exhaustedUntil - Date.now()) / 1000))
             : 0;
@@ -881,7 +905,7 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
             soilClasses = 'bg-gradient-to-br from-[#2f1b0c] via-[#3d2410] to-[#201206] border-[#663b1a] text-amber-100 shadow-md hover:border-amber-400 cursor-pointer';
           }
 
-          const handlePlotClick = () => {
+          const handlePlotClick = (e?: React.MouseEvent) => {
             if (isWithered) {
               clearWitheredCrop(plot.id);
             } else if (hasBlight) {
@@ -897,7 +921,18 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
             } else if (isEmpty && isContaminatedDirt) {
               setActiveActionPlotId(prev => prev === plot.id ? null : plot.id);
             } else if (isReady) {
+              const cropEmoji = plot.crop ? CROPS[plot.crop]?.emoji : '🌾';
+              const nextComboCount =
+                harvestCombo?.lastHarvestAt && Date.now() - harvestCombo.lastHarvestAt < 4000
+                  ? Math.min(10, (harvestCombo.count || 0) + 1)
+                  : 1;
               harvestPlot(plot.id);
+              emitWorldPopupFromEvent(
+                e,
+                nextComboCount >= 2 ? `x${nextComboCount} Combo · +XP` : '+Harvest · +XP',
+                cropEmoji,
+                nextComboCount >= 2 ? 'combo' : 'xp',
+              );
             } else if (isEmpty) {
               plantCrop(plot.id, selectedCrop);
             } else if (isGrowing) {
@@ -933,9 +968,13 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                   handlePlotClick();
                 }
               }}
-              onClick={handlePlotClick}
+              onClick={(e) => handlePlotClick(e)}
               className={`relative aspect-square rounded-xl border-2 transition-all duration-200 flex flex-col items-center justify-center text-center overflow-hidden select-none active:scale-95 touch-manipulation cursor-pointer ${soilClasses}`}
             >
+              {/* Flowing Water Shimmer on Hydrated / Sweet-Spot Plots */}
+              {(isWatered || isInSweetSpot) && (
+                <div className="absolute inset-0 pointer-events-none animate-water-shimmer" />
+              )}
               {/* Crisis Overlay 0: Crop Blight */}
               {hasBlight ? (
                 <div className="flex flex-col items-center justify-center p-1">
@@ -979,6 +1018,18 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                   >
                     🌱 Revitalize (20🪙)
                   </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const ok = coolantFlushPlot(plot.id);
+                      if (ok) emitWorldPopupFromEvent(e, 'Coolant Flushed!', '❄️', 'coolant');
+                    }}
+                    className="mt-1 px-2 py-0.5 text-[9px] font-black rounded-md bg-cyan-500 hover:bg-cyan-400 text-stone-950 active:scale-95 transition-all shadow-sm cursor-pointer"
+                    title="Coolant Flush (15🪙 + 10L water): Rescues exhausted soil immediately"
+                  >
+                    ❄️ Coolant Flush
+                  </button>
                 </div>
               ) : isWithered ? (
                 /* Withered Crop Overlay: Desiccated for 30 minutes */
@@ -997,58 +1048,50 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                 </div>
               ) : (
                 <>
-                  {/* Soil Moisture Zone Pill & Smart Sensor Badge */}
+                  {/* Soil Moisture Zone Pill (with 55-75% Sweet Spot indicator) & Compact Smart Sensor */}
                   <div className="absolute top-1 left-1 flex items-center gap-1 z-10 pointer-events-none">
                     <span className={`px-1 py-0.2 rounded text-[7px] sm:text-[8px] font-mono font-black border backdrop-blur-md ${
-                      moistureZone.id === 'optimal'
-                        ? 'bg-emerald-950/90 text-emerald-300 border-emerald-400 shadow-xs'
+                      isInSweetSpot
+                        ? 'bg-emerald-950/90 text-emerald-300 border-emerald-400 shadow-xs ring-1 ring-emerald-400/50'
                         : moistureZone.id === 'waterlogged'
                         ? 'bg-blue-950/90 text-blue-300 border-blue-400 animate-pulse'
                         : moistureZone.id === 'desiccated'
                         ? 'bg-rose-950/90 text-rose-300 border-rose-500 animate-pulse'
                         : 'bg-stone-900/80 text-amber-300 border-stone-700'
-                    }`} title={`${moistureZone.name}: ${Math.round(moisturePct)}% (${moistureZone.badgeText})`}>
-                      💧{Math.round(moisturePct)}%
+                    }`} title={`${moistureZone.name}: ${Math.round(moisturePct)}%${isInSweetSpot ? ' · 55-75% Sweet Spot (+Prismatic & Stress Drain)' : ''}`}>
+                      {isInSweetSpot ? '✨' : '💧'}{Math.round(moisturePct)}%
                     </span>
 
-                    {/* Smart Sensor Indicator (Level 21+) */}
                     {plot.hasSmartSensor && (
-                      <span className={`px-1 py-0.2 rounded text-[7px] font-black border flex items-center gap-0.5 shadow-sm ${
-                        plot.sensorValveState === 'drainage_bypass'
-                          ? 'bg-rose-950/90 text-rose-300 border-rose-400 animate-pulse'
-                          : plot.sensorValveState === 'rain_lockout'
-                          ? 'bg-amber-950/90 text-yellow-300 border-yellow-400'
-                          : plot.sensorValveState === 'irrigating'
-                          ? 'bg-cyan-950/90 text-cyan-300 border-cyan-400 animate-pulse'
-                          : 'bg-stone-900/90 text-cyan-400 border-cyan-600/60'
-                      }`} title={
-                        plot.sensorValveState === 'drainage_bypass'
-                          ? 'Extreme Rain: Active Drainage Bypass & Silt Trap'
-                          : plot.sensorValveState === 'rain_lockout'
-                          ? 'High Rain: Rain-Lockout Active (Zero Water Waste)'
-                          : plot.sensorValveState === 'irrigating'
-                          ? 'Smart Irrigation: Micro-pulsing water from tower'
-                          : 'Smart Sensor: Telemetry Active (Optimal Zone)'
-                      }>
-                        <span>📡</span>
-                        <span>{plot.sensorValveState === 'drainage_bypass' ? 'DRAIN' : plot.sensorValveState === 'rain_lockout' ? 'RAIN 🌧️' : plot.sensorValveState === 'irrigating' ? 'AUTO 💧' : 'ON'}</span>
+                      <span
+                        className="px-1 py-0.2 rounded text-[7px] font-black border bg-stone-900/90 text-cyan-400 border-cyan-600/60"
+                        title={`Smart Sensor: ${plot.sensorValveState || 'ON'}`}
+                      >
+                        📡
                       </span>
                     )}
                   </div>
 
-                  {/* Hydration Sparkle Badge: ⚡ 2x Speed */}
-                  {isWatered && (
-                    <div className="absolute top-1 right-1 flex items-center gap-0.5 px-1 py-0.2 rounded-md bg-cyan-600/90 text-white text-[8px] sm:text-[9px] font-black border border-cyan-300 shadow-sm animate-pulse z-10">
-                      <span>⚡</span>
-                      <span>2x Speed</span>
-                    </div>
+                  {/* Overheated Plot Coolant Flush Rescue Button */}
+                  {isPlotOverheated && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const ok = coolantFlushPlot(plot.id);
+                        if (ok) emitWorldPopupFromEvent(e, 'Coolant Flushed!', '❄️', 'coolant');
+                      }}
+                      className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 px-1.5 py-0.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-stone-950 text-[8px] font-black border border-cyan-200 shadow-md animate-pulse whitespace-nowrap cursor-pointer active:scale-95"
+                      title="Overheated Overclock! Coolant Flush (15🪙 + 10L water) to prevent burnout"
+                    >
+                      ❄️ Coolant Flush
+                    </button>
                   )}
 
-
-                  {/* Overclock Action Menu for Growing Plots */}
-                  {isGrowing && (
+                  {/* Overclock Action Menu for Growing Plots (Top-Right to avoid Moisture Pill overlap) */}
+                  {isGrowing ? (
                     <div
-                      className="absolute top-1 left-1 z-20"
+                      className="absolute top-1 right-1 z-20"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <OverclockActionMenu
@@ -1058,7 +1101,11 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                         compact={true}
                       />
                     </div>
-                  )}
+                  ) : isWatered ? (
+                    <div className="absolute top-1 right-1 flex items-center gap-0.5 px-1 py-0.2 rounded-md bg-cyan-600/90 text-white text-[8px] sm:text-[9px] font-black border border-cyan-300 shadow-sm z-10">
+                      <span>⚡2x</span>
+                    </div>
+                  ) : null}
 
                   {/* Progress bar for growing crops (Progression with Drag) */}
                   {isGrowing && plot.crop && (
@@ -1267,25 +1314,16 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                     </div>
                   )}
 
-                  {/* Expected Yield Outlook Badge (Always visible on plot during growth) */}
-                  {isGrowing && (
+                  {/* Expected Yield Outlook Badge (Only surface Grade B/C warnings to reduce plot clutter; Grade A shown on hover) */}
+                  {isGrowing && (plot.harvestGrade === 'B' || plot.harvestGrade === 'C') && (
                     <span
-                      className={`absolute top-1 right-1 flex items-center gap-0.5 px-1 py-0.2 rounded text-[7px] sm:text-[8px] font-black z-20 border shadow-xs ${
+                      className={`absolute bottom-2 right-1 flex items-center gap-0.5 px-1 py-0.2 rounded text-[7px] font-black z-20 border shadow-xs ${
                         plot.harvestGrade === 'C'
                           ? 'bg-rose-950/90 border-rose-500/80 text-rose-300'
-                          : plot.harvestGrade === 'B'
-                          ? 'bg-amber-950/90 border-amber-400/80 text-amber-300'
-                          : 'bg-emerald-950/90 border-emerald-400/80 text-emerald-300'
+                          : 'bg-amber-950/90 border-amber-400/80 text-amber-300'
                       }`}
-                      title={
-                        plot.harvestGrade === 'B'
-                          ? 'Current Outlook: 📦 Grade B (Standard) — Aerate to save Grade A!'
-                          : plot.harvestGrade === 'C'
-                          ? 'Current Outlook: ⚠️ Grade C (Stunted) — Heavy Stress'
-                          : 'Current Outlook: 🌟 Grade A (Pristine) — 3x Items & Seed Return'
-                      }
                     >
-                      {plot.harvestGrade === 'B' ? '📦 Grade B' : plot.harvestGrade === 'C' ? '⚠️ Grade C' : '🌟 Grade A'}
+                      {plot.harvestGrade === 'B' ? '📦 B' : '⚠️ C'}
                     </span>
                   )}
 
@@ -1382,7 +1420,7 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
                         </>
                       ) : (
                         <>
-                          <span className="text-xl">{CROPS[plot.crop].emoji}</span>
+                          <span className="text-xl inline-block animate-crop-sway">{CROPS[plot.crop].emoji}</span>
                           <span className={`text-[10px] font-semibold mt-0.5 ${
                             currentGrowthSpeed < 0.65
                               ? 'text-amber-400 font-bold'
@@ -1407,7 +1445,7 @@ export function FarmGrid({ onSelectTab }: FarmGridProps) {
 
                   {isReady && plot.crop && (
                     <div className="flex flex-col items-center animate-bounce">
-                      <span className="text-2xl">{CROPS[plot.crop].emoji}</span>
+                      <span className="text-2xl inline-block animate-crop-sway">{CROPS[plot.crop].emoji}</span>
                       <span className="text-[10px] font-bold text-green-600 dark:text-green-300">
                         {'✂️'} Harvest
                       </span>

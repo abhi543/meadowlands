@@ -513,6 +513,8 @@ export const CONTRACT_TIER_CONFIG: Record<ContractEconomicTier, { label: string;
 };
 
 export function getTradeStreakMultiplier(streak: number): { multiplier: number; bonusPercent: number } {
+  if (streak >= 10) return { multiplier: 2.00, bonusPercent: 100 };
+  if (streak >= 8) return { multiplier: 1.75, bonusPercent: 75 };
   if (streak >= 5) return { multiplier: 1.50, bonusPercent: 50 };
   if (streak >= 3) return { multiplier: 1.25, bonusPercent: 25 };
   return { multiplier: 1.00, bonusPercent: 0 };

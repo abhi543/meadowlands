@@ -88,11 +88,38 @@ export function TerritoryMapView() {
       </div>
 
       {/* Territory Map Grid */}
-      <div className="bg-stone-100 dark:bg-gray-900 rounded-xl p-2 border border-stone-200 dark:border-gray-700">
-        <h3 className="font-bold text-sm text-stone-700 dark:text-gray-200 mb-2 flex items-center gap-2">
+      <div className="relative bg-stone-100 dark:bg-gray-900 rounded-xl p-2 border border-stone-200 dark:border-gray-700 overflow-hidden">
+        {/* Subtle Animated SVG Diorama Contour & River Backdrop */}
+        <svg
+          className="absolute inset-0 w-full h-full pointer-events-none opacity-25 dark:opacity-20"
+          viewBox="0 0 600 320"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M0,210 Q150,175 300,215 T600,195"
+            fill="none"
+            stroke="#0ea5e9"
+            strokeWidth="6"
+            strokeDasharray="10 8"
+          >
+            <animate attributeName="stroke-dashoffset" from="0" to="-36" dur="3.5s" repeatCount="indefinite" />
+          </path>
+          <path
+            d="M0,90 Q180,120 360,80 T600,105"
+            fill="none"
+            stroke="#22c55e"
+            strokeWidth="2.5"
+            strokeDasharray="6 6"
+          >
+            <animate attributeName="stroke-dashoffset" from="0" to="24" dur="5s" repeatCount="indefinite" />
+          </path>
+        </svg>
+
+        <h3 className="relative z-10 font-bold text-sm text-stone-700 dark:text-gray-200 mb-2 flex items-center gap-2">
           {'\u{1F5FA}'} Territory Map
         </h3>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="relative z-10 grid grid-cols-3 gap-2">
           {PARCEL_ORDER.map(parcelId => {
             const config = PARCEL_CONFIGS[parcelId];
             const parcel = parcels[parcelId];
@@ -107,7 +134,7 @@ export function TerritoryMapView() {
               <button
                 key={parcelId}
                 onClick={() => setSelectedParcel(isSelected ? null : parcelId)}
-                className={`relative rounded-xl p-2.5 border-2 transition-all duration-200 text-left min-h-[100px] ${
+                className={`relative overflow-hidden rounded-xl p-2.5 border-2 transition-all duration-200 text-left min-h-[100px] ${
                   isUnlocked
                     ? `bg-gradient-to-br ${config.bgGradient} ${config.color} border-stone-300 dark:border-gray-600 hover:border-stone-400 dark:hover:border-gray-500`
                     : canUnlock
@@ -115,16 +142,21 @@ export function TerritoryMapView() {
                       : 'bg-stone-300/40 dark:bg-gray-800/30 border-stone-300 dark:border-gray-700 opacity-70'
                 } ${isSelected ? 'ring-2 ring-amber-400 scale-[1.02]' : ''}`}
               >
+                {/* Flowing water / tile accent shimmer for unlocked parcels */}
+                {isUnlocked && (parcelId.includes('port') || parcelId.includes('river') || parcelId.includes('marsh') || parcelId.includes('basin')) && (
+                  <div className="absolute inset-0 pointer-events-none animate-water-shimmer" />
+                )}
+
                 {/* Cloud overlay for locked parcels */}
                 {!isUnlocked && (
                   <div className="absolute inset-0 bg-stone-400/20 dark:bg-gray-600/30 rounded-xl flex items-center justify-center">
-                    <span className="text-3xl opacity-50">{'\u{2601}'}</span>
+                    <span className="text-3xl opacity-50 animate-tile-float">{'\u{2601}'}</span>
                   </div>
                 )}
 
                 <div className="relative z-10">
                   <div className="flex items-center gap-1.5 mb-1">
-                    <span className="text-lg">{isUnlocked ? config.emoji : '\u{1F512}'}</span>
+                    <span className={`text-lg inline-block ${isUnlocked ? 'animate-tile-float' : ''}`}>{isUnlocked ? config.emoji : '\u{1F512}'}</span>
                     <span className={`text-[11px] font-bold leading-tight ${isUnlocked ? config.color : 'text-stone-500 dark:text-gray-400'}`}>
                       {config.name}
                     </span>

@@ -6,6 +6,7 @@ import { TOTAL_PASTURE_CAPACITY } from '@/types/animals';
 import { getCircadianClock, type ShiftType } from '@/game/shiftEngine';
 import { useState, useEffect } from 'react';
 import { CloudSyncIndicator } from './CloudSyncIndicator';
+import { isSoundMuted, toggleSoundMuted } from '@/lib/soundEffects';
 
 interface HUDProps {
   onSelectTab?: (tab: 'animals' | 'market' | 'barn' | 'farmhands') => void;
@@ -36,7 +37,9 @@ export function HUD({ onSelectTab }: HUDProps) {
   } = useGameStore();
 
   const [now, setNow] = useState(Date.now());
+  const [soundMuted, setSoundMutedState] = useState<boolean>(false);
   useEffect(() => {
+    setSoundMutedState(isSoundMuted());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
@@ -151,6 +154,22 @@ export function HUD({ onSelectTab }: HUDProps) {
             : notificationFilterMode === 'all' ? 'All Notifs'
             : 'Muted'}
           </span>
+        </button>
+
+        {/* Audio Mute / Unmute Toggle */}
+        <button
+          type="button"
+          onClick={() => setSoundMutedState(toggleSoundMuted())}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all shadow-sm border backdrop-blur-sm select-none cursor-pointer ${
+            soundMuted
+              ? 'bg-stone-800/85 hover:bg-stone-700 text-stone-300 border-stone-500/50'
+              : 'bg-white/20 hover:bg-white/30 text-white border-white/30'
+          }`}
+          title={soundMuted ? 'Sound Effects Muted — Click to unmute' : 'Sound Effects Active — Click to mute'}
+          aria-label={soundMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+        >
+          <span>{soundMuted ? '🔇' : '🔊'}</span>
+          <span className="hidden md:inline">{soundMuted ? 'SFX Off' : 'SFX On'}</span>
         </button>
 
         {/* Workers Timing Display Widget (On Top Header) */}

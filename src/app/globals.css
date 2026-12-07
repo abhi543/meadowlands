@@ -174,6 +174,38 @@
   animation: float-fade 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Diorama animations for FarmGrid & TerritoryMapView */
+@keyframes crop-sway {
+  0%, 100% { transform: rotate(-3deg) translateY(0px); }
+  50% { transform: rotate(3.5deg) translateY(-1.5px); }
+}
+
+.animate-crop-sway {
+  animation: crop-sway 3.2s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+@keyframes water-shimmer {
+  0% { background-position: -120% 0; opacity: 0.35; }
+  50% { opacity: 0.65; }
+  100% { background-position: 220% 0; opacity: 0.35; }
+}
+
+.animate-water-shimmer {
+  background: linear-gradient(110deg, transparent 25%, rgba(56, 189, 248, 0.28) 50%, transparent 75%);
+  background-size: 200% 100%;
+  animation: water-shimmer 3.6s linear infinite;
+}
+
+@keyframes tile-accent-float {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-2px) scale(1.06); }
+}
+
+.animate-tile-float {
+  animation: tile-accent-float 4s ease-in-out infinite;
+}
+
 /* Custom scrollbar for game panels */
 .game-scroll::-webkit-scrollbar {
   width: 4px;

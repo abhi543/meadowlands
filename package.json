@@ -7,6 +7,8 @@
     "build": "next build",
     "start": "NODE_ENV=production bun .next/standalone/server.js 2>&1 | tee server.log",
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:sim": "node -e \"const fs=require('fs'),{execFileSync}=require('child_process');for(const f of fs.readdirSync('tests').filter(x=>x.endsWith('.ts')).sort()){console.log('Running',f);execFileSync('npx',['--no-install','tsx','tests/'+f],{stdio:'inherit',shell:true});}\"",
     "db:push": "prisma db push --accept-data-loss",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

@@ -4,9 +4,31 @@
  */
 
 let audioCtx: AudioContext | null = null;
+let soundMuted: boolean =
+  typeof window !== 'undefined' && window.localStorage?.getItem('meadowlands_sound_muted') === 'true';
+
+export function isSoundMuted(): boolean {
+  return soundMuted;
+}
+
+export function setSoundMuted(muted: boolean): void {
+  soundMuted = muted;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage?.setItem('meadowlands_sound_muted', muted ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+export function toggleSoundMuted(): boolean {
+  setSoundMuted(!soundMuted);
+  return soundMuted;
+}
 
 function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || soundMuted) return null;
   if (!audioCtx) {
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
     if (AudioContextClass) {
